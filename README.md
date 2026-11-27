@@ -46,3 +46,6 @@ Then run `/fleet dry` in Claude Code.
 
 ## Requirements
 macOS (launchd + caffeinate) · Claude Code CLI · `jq`, `git`, `python3` · `glab` and/or `gh` · Claude connectors: Atlassian (Jira) and Slack. A code-search MCP is optional; the agents fall back to normal search without one.
+
+## License
+[MIT](LICENSE)
