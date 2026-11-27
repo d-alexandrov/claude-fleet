@@ -1,0 +1,19 @@
+# Project → repository map. The scout matches a ticket's project/epic wording to these entries first,
+# then confirms with code search. `local` is relative to ~/projects; missing clones are cloned on demand.
+# `stack` is a hint for the engineer (go, ts-frontend, python, rust, ...).
+
+projects:
+  Example Service:
+    priority: P1
+    repos:
+      - {local: example-service,  remote: git@{{GIT_HOST}}:your-group/example-service.git,  stack: go}
+      - {local: example-frontend, remote: git@{{GIT_HOST}}:your-group/example-frontend.git, stack: ts-frontend}
+  Example Library:
+    priority: P2
+    repos:
+      - {local: example-lib, remote: git@github.com:your-org/example-lib.git}
+
+# Repos the fleet must never modify (infra, prod config, data). Matched as substrings of the remote URL.
+denylist:
+  - git@{{GIT_HOST}}:infra/terraform.git
+  - git@{{GIT_HOST}}:infra/helm-prod.git

@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# fleetctl — control the Claude fleet's background jobs (launchd user agents).
+#
+#   fleetctl start              install/refresh launchd jobs from schedule.env and unpause
+#   fleetctl stop               unload all jobs, kill running fleet sessions, pause
+#   fleetctl pause | resume     keep jobs loaded but skip / allow scheduled runs
+#   fleetctl status             jobs, pause flag, running sessions, last runs, power, VPN
+#   fleetctl run [run|dry|inbox|PROJ-123]   start a run now in the background (ignores pause)
+#   fleetctl run final PROJ-123  fresh-context final pass on a finished ticket/stack (handoff → review → grill → publish)
+#   fleetctl logs [N]           tail the newest run log (N lines, default 60)
+#   fleetctl uninstall          stop + remove the launchd plists
+set -euo pipefail
+
+FLEET="$HOME/.claude/fleet"
+LA="$HOME/Library/LaunchAgents"
+UID_="$(id -u)"
+JOBS=(work inbox listen awake)
+label() { echo "com.claude-fleet.$1"; }
+plist() { echo "$LA/$(label "$1").plist"; }
+
+# shellcheck source=/dev/null
+source "$FLEET/schedule.env"
+
+xml_header() {
+cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$(label "$1")</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>$HOME</string>
+  </dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>AbandonProcessGroup</key><true/>
+  <key>StandardOutPath</key><string>$FLEET/runs/launchd-$1.out</string>
+  <key>StandardErrorPath</key><string>$FLEET/runs/launchd-$1.err</string>
+EOF
+}
+
+write_plists() {
+  mkdir -p "$LA" "$FLEET/runs"
+  # work: calendar schedule
+  {
+    xml_header work
+    echo "  <key>ProgramArguments</key><array><string>$FLEET/bin/fleet-work</string></array>"
+    echo "  <key>StartCalendarInterval</key><array>"
+    for d in $WORK_DAYS; do for t in $WORK_TIMES; do
+      h=$((10#${t%%:*})); m=$((10#${t##*:}))
+      echo "    <dict><key>Weekday</key><integer>$d</integer><key>Hour</key><integer>$h</integer><key>Minute</key><integer>$m</integer></dict>"
+    done; done
+    echo "  </array>"
+    echo "</dict></plist>"
+  } > "$(plist work)"
+  # inbox: interval
+  {
+    xml_header inbox
+    echo "  <key>ProgramArguments</key><array><string>$FLEET/bin/fleet-inbox</string></array>"
+    echo "  <key>StartInterval</key><integer>$((INBOX_INTERVAL_MIN * 60))</integer>"
+    echo "  <key>RunAtLoad</key><true/>"
+    echo "</dict></plist>"
+  } > "$(plist inbox)"
+  # listen: Slack control channel poller
+  {
+    xml_header listen
+    echo "  <key>ProgramArguments</key><array><string>$FLEET/bin/fleet-listen</string></array>"
+    echo "  <key>StartInterval</key><integer>$((${LISTEN_INTERVAL_MIN:-2} * 60))</integer>"
+    echo "  <key>RunAtLoad</key><true/>"
+    echo "</dict></plist>"
+  } > "$(plist listen)"
+  # awake: long-running caffeinate, restarted by launchd if it dies
+  case "$KEEP_AWAKE" in
+    always) flags="-i -s" ;;
+    ac)     flags="-s" ;;
+    *)      flags="" ;;
+  esac
+  if [ -n "$flags" ]; then
+    {
+      xml_header awake
+      echo "  <key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string>"
+      for f in $flags; do echo "    <string>$f</string>"; done
+      echo "  </array>"
+      echo "  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>"
+      echo "</dict></plist>"
+    } > "$(plist awake)"
+  else
+    rm -f "$(plist awake)"
+  fi
+  for j in "${JOBS[@]}"; do [ -f "$(plist "$j")" ] && plutil -lint -s "$(plist "$j")"; done
+}
+
+loaded() { launchctl print "gui/$UID_/$(label "$1")" >/dev/null 2>&1; }
+
+unload_all() {
+  for j in "${JOBS[@]}"; do
+    loaded "$j" && launchctl bootout "gui/$UID_/$(label "$j")" 2>/dev/null || true
+  done
+}
+
+kill_running() {
+  for p in "$FLEET"/pids/*; do
+    [ -f "$p" ] || continue
+    pid=$(cat "$p")
+    if kill -0 "$pid" 2>/dev/null; then
+      pkill -TERM -P "$pid" 2>/dev/null || true   # claude under caffeinate
+      kill -TERM "$pid" 2>/dev/null || true
+      echo "stopped $(basename "$p") session (pid $pid)"
+    fi
+    rm -f "$p"
+  done
+  rm -rf "$FLEET"/.lock-*
+}
+
+cmd="${1:-status}"; shift || true
+case "$cmd" in
+  start|install)
+    write_plists
+    unload_all
+    for j in "${JOBS[@]}"; do
+      [ -f "$(plist "$j")" ] && launchctl bootstrap "gui/$UID_" "$(plist "$j")"
+    done
+    rm -f "$FLEET/PAUSED"
+    echo "fleet started: work at [$WORK_TIMES] on days [$WORK_DAYS], inbox every ${INBOX_INTERVAL_MIN}m, keep-awake=$KEEP_AWAKE"
+    ;;
+  stop)
+    touch "$FLEET/PAUSED"
+    unload_all
+    kill_running
+    echo "fleet stopped (jobs unloaded, paused). 'fleetctl start' to resume."
+    ;;
+  pause)  touch "$FLEET/PAUSED"; echo "paused — scheduled runs will skip; keep-awake stays on" ;;
+  resume) rm -f "$FLEET/PAUSED"; echo "resumed" ;;
+  run)
+    mode="${1:-run}"; arg="${2:-}"
+    FLEET_FORCE=1 nohup "$FLEET/bin/fleet-run.sh" "$mode" $arg >/dev/null 2>&1 &
+    echo "started '$mode${arg:+ $arg}' in background (pid $!). 'fleetctl logs' to follow."
+    ;;
+  logs)
+    f=$(ls -1t "$FLEET"/runs/*-*.log 2>/dev/null | grep -v -e history -e skipped | head -1 || true)
+    [ -z "$f" ] && { echo "no logs yet"; exit 0; }
+    echo "== $f"; tail -n "${1:-60}" "$f"
+    ;;
+  status)
+    echo "== jobs"
+    for j in "${JOBS[@]}"; do
+      if loaded "$j"; then
+        st=$(launchctl print "gui/$UID_/$(label "$j")" | awk -F'= ' '/^\tstate =/{print $2; exit}')
+        echo "  $j: loaded (${st:-?})"
+      else echo "  $j: not loaded"; fi
+    done
+    [ -f "$FLEET/PAUSED" ] && echo "  PAUSED" || echo "  active"
+    echo "== running"
+    any=0; for p in "$FLEET"/pids/*; do [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null && { echo "  $(basename "$p"): pid $(cat "$p")"; any=1; }; done
+    [ $any = 0 ] && echo "  none"
+    echo "== last runs"; tail -n 5 "$FLEET/runs/history.log" 2>/dev/null | sed 's/^/  /' || echo "  none"
+    echo "== power";  pmset -g | grep -E '^ (sleep|disksleep|displaysleep|powernap|womp|tcpkeepalive) ' | sed 's/^/ /'
+    pmset -g batt | head -1 | sed 's/^/  /'
+    echo "== network"; nc -z -G 5 {{GIT_HOST}} 22 >/dev/null 2>&1 && echo "  {{GIT_HOST}} reachable" || echo "  {{GIT_HOST}} UNREACHABLE (VPN?)"
+    ;;
+  uninstall)
+    "$0" stop
+    for j in "${JOBS[@]}"; do rm -f "$(plist "$j")"; done
+    echo "plists removed"
+    ;;
+  *) sed -n '2,12p' "$0"; exit 2 ;;
+esac

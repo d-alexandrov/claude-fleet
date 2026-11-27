@@ -1,0 +1,56 @@
+# Claude fleet — autonomous Jira → MR/PR pipeline. Read by the /fleet skill.
+# Edit freely; the orchestrator re-reads this file on every run.
+
+jira:
+  cloud_id: {{JIRA_SITE}}
+  # Tickets the scout considers. Epics are always skipped (work happens on children).
+  jql: >-
+    assignee = currentUser()
+    AND statusCategory != Done
+    AND issuetype not in (Epic)
+    ORDER BY priority DESC, updated DESC
+  # Statuses that mean "a human owns the next move" — never picked up.
+  skip_statuses: [On Hold, Validation, Review, Code Review, In Review, Blocked, Testing, QA]
+  # Set to a label (e.g. ai-fleet) to only work on tickets you explicitly tag. null = all eligible tickets.
+  require_label: null
+  # Tickets with any of these labels are never touched.
+  exclude_labels: [no-ai, fleet-skip]
+
+limits:
+  max_tickets_per_run: 3        # engineers run in parallel, one per ticket
+  max_review_rounds: 2          # engineer↔reviewer fix loops before giving up
+  # Size per task counts ADDED lines only — deletions are free.
+  # Over the limit: the fleet stops before publishing and asks in Slack; "yes"/"ok N" in that thread raises it for that ticket.
+  max_added_lines: 2000
+
+publish:
+  draft: true                   # MRs/PRs are always opened as Draft
+  # Hard rules (documented here, enforced by the skill + fleet-publish.sh — not toggles):
+  #  - creating the Draft MR/PR is the LAST action: no Jira comment/transition, reviewers, ready, merge, re-push
+  #  - branch = ticket key (PROJ-3444), always cut from freshly fetched master/main
+  #  - no Claude/AI signature in commits or MR text
+  #  - every diff goes through the security-review skill; open decisions go through grilling via Slack
+
+inbox:
+  sources: [jira, slack]
+  # Digests are queued during quiet hours and delivered with the first run after (local time).
+  quiet_hours: "21:00-09:00"
+  # needs-you items from these always notify, even in quiet hours.
+  vip_people: []                # e.g. ["Jane Doe"]
+  vip_channels: []                # e.g. [team-alerts]
+  ignore_channels: []
+  notify_when_empty: false      # true = send "nothing new" digests too
+
+notify:
+  slack_user: {{SLACK_USER_ID}}       # your Slack id — digests are DMed here
+  # Delivery order: Slack webhook from keychain (fleet-notify.sh) → Slack connector self-DM → Neuronet bot DM → macOS notification.
+  # Note: self-DMs don't ping your phone; the macOS notification does. A webhook or Neuronet bot DM gives a real Slack ping.
+  fleet_run_summary: true       # after every /fleet run with something published or needing you
+
+paths:
+  projects_root: ~/projects
+  worktrees_root: ~/projects/.fleet-worktrees
+  state: ~/.claude/fleet/state.json
+  runs: ~/.claude/fleet/runs
+  repos: ~/.claude/fleet/repos.yaml
+  portfolio_page: null   # optional: a wiki page that maps projects to repos

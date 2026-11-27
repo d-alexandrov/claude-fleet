@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""fleet-report — instant, token-free snapshot of the Claude fleet (no LLM, no network except optional MR lookups).
+
+usage: fleet-report [--json] [--mr]     --mr also asks glab/gh for each opened MR/PR's live state
+"""
+import datetime as dt, json, os, re, subprocess, sys
+
+HOME = os.path.expanduser("~")
+FLEET = f"{HOME}/.claude/fleet"
+JOBS = ["work", "inbox", "listen", "awake"]
+
+
+def sh(*cmd, timeout=10):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except Exception:
+        return ""
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def schedule():
+    env = {}
+    try:
+        for line in open(f"{FLEET}/schedule.env"):
+            m = re.match(r'^(\w+)="?([^"#]*)"?', line.strip())
+            if m:
+                env[m.group(1)] = m.group(2).strip()
+    except Exception:
+        pass
+    return env
+
+
+def next_work_run(env, now):
+    times = env.get("WORK_TIMES", "").split()
+    days = {int(d) % 7 for d in env.get("WORK_DAYS", "").split()}  # launchd: 0/7=Sun 1=Mon
+    for add in range(0, 8):
+        day = now.date() + dt.timedelta(days=add)
+        if (day.isoweekday() % 7) not in days:
+            continue
+        for t in sorted(times):
+            h, m = map(int, t.split(":"))
+            cand = dt.datetime.combine(day, dt.time(h, m))
+            if cand > now:
+                return cand
+    return None
+
+
+def job_state(name):
+    out = sh("launchctl", "print", f"gui/{os.getuid()}/com.claude-fleet.{name}")
+    if not out:
+        return "not loaded"
+    m = re.search(r"^\s*state = (.+)$", out, re.M)
+    return f"loaded ({m.group(1)})" if m else "loaded"
+
+
+def running():
+    res = {}
+    d = f"{FLEET}/pids"
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        try:
+            pid = int(open(f"{d}/{n}").read().strip())
+            os.kill(pid, 0)
+            res[n] = pid
+        except Exception:
+            pass
+    return res
+
+
+def history(n=8):
+    try:
+        lines = open(f"{FLEET}/runs/history.log").read().splitlines()
+    except Exception:
+        return []
+    out = []
+    for l in lines[-n:]:
+        m = re.match(r"(\S+ \S+) (\S+) exit=(\d+) log=(\S+)", l)
+        if m:
+            out.append({"at": m.group(1), "mode": m.group(2), "exit": int(m.group(3)), "log": m.group(4)})
+    return out
+
+
+def mr_state(url):
+    if "gitlab" in url:
+        out = sh("glab", "mr", "view", url, "-F", "json", timeout=15)
+        try:
+            j = json.loads(out)
+            return f"{j.get('state')}{' draft' if j.get('draft') else ''}, pipeline {((j.get('head_pipeline') or {}).get('status')) or 'n/a'}"
+        except Exception:
+            return "unknown"
+    if "github" in url:
+        out = sh("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision", timeout=15)
+        try:
+            j = json.loads(out)
+            return f"{j['state'].lower()}{' draft' if j.get('isDraft') else ''}, review {j.get('reviewDecision') or 'none'}"
+        except Exception:
+            return "unknown"
+    return "unknown"
+
+
+def main():
+    want_json = "--json" in sys.argv
+    want_mr = "--mr" in sys.argv
+    now = dt.datetime.now()
+    env = schedule()
+    state = load(f"{FLEET}/state.json", {"tickets": {}})["tickets"]
+    inbox = load(f"{FLEET}/inbox-state.json", {})
+    tickets = {k: v for k, v in state.items() if not k.startswith("_")}
+    if want_mr:
+        for v in tickets.values():
+            if v.get("mr_url"):
+                v["mr_live"] = mr_state(v["mr_url"])
+    skipped = []
+    try:
+        skipped = open(f"{FLEET}/runs/skipped.log").read().splitlines()[-3:]
+    except Exception:
+        pass
+    vpn = subprocess.run(["nc", "-z", "-G", "4", "{{GIT_HOST}}", "22"], capture_output=True).returncode == 0
+    nxt = next_work_run(env, now)
+    rep = {
+        "now": now.strftime("%Y-%m-%d %H:%M"),
+        "paused": os.path.exists(f"{FLEET}/PAUSED"),
+        "jobs": {j: job_state(j) for j in JOBS},
+        "running": running(),
+        "schedule": {"work_times": env.get("WORK_TIMES"), "work_days": env.get("WORK_DAYS"),
+                     "next_work_run": nxt.strftime("%a %H:%M") if nxt else None,
+                     "inbox_every_min": env.get("INBOX_INTERVAL_MIN"), "listen_every_min": env.get("LISTEN_INTERVAL_MIN")},
+        "tickets": tickets,
+        "inbox": {"since": inbox.get("since"), "held_digests": len(inbox.get("pending", []))},
+        "recent_runs": history(),
+        "skipped_runs": skipped,
+        "gitlab_reachable": vpn,
+    }
+    if want_json:
+        print(json.dumps(rep, indent=2, ensure_ascii=False))
+        return
+
+    p = print
+    status = "PAUSED" if rep["paused"] else "active"
+    p(f"Fleet {status} · {rep['now']} · {{GIT_HOST}} {'reachable' if vpn else 'UNREACHABLE (VPN?)'}")
+    p("Jobs: " + ", ".join(f"{j} {s}" for j, s in rep["jobs"].items()))
+    p("Running now: " + (", ".join(f"{k} (pid {v})" for k, v in rep["running"].items()) or "nothing"))
+    p(f"Next work run: {rep['schedule']['next_work_run']} · inbox every {rep['schedule']['inbox_every_min']}m · Slack listener every {rep['schedule']['listen_every_min']}m")
+    groups = {}
+    for k, v in tickets.items():
+        groups.setdefault(v.get("status", "?"), []).append((k, v))
+    p("Tickets:" if tickets else "Tickets: none handled yet")
+    for st in ["published", "in-progress", "grilling", "revisit", "needs-human", "skipped", "not-code"] + [s for s in groups if s not in
+              ("published", "in-progress", "grilling", "revisit", "needs-human", "skipped", "not-code")]:
+        for k, v in groups.get(st, []):
+            extra = v.get("mr_url") or v.get("reason") or (f"round {v.get('round')}" if st == "grilling" else "")
+            live = f" [{v['mr_live']}]" if v.get("mr_live") else ""
+            p(f"  {st:12} {k}  {extra}{live}  (updated {v.get('updated_at', '?')})")
+    p(f"Inbox: last check up to {rep['inbox']['since']} · {rep['inbox']['held_digests']} digest(s) held for quiet hours")
+    p("Recent runs:")
+    for r in rep["recent_runs"][::-1]:
+        p(f"  {r['at']}  {r['mode']:7} exit {r['exit']}  {r['log']}")
+    if skipped:
+        p("Skipped runs: " + " | ".join(skipped))
+
+
+if __name__ == "__main__":
+    main()
