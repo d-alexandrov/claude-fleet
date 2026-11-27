@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# launchd entry for the fleet watch job (MR/PR feedback loop; own name so macOS Login Items can tell the jobs apart)
+exec "$HOME/.claude/fleet/bin/fleet-run.sh" watch "$@"

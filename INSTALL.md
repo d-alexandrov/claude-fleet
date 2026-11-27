@@ -49,7 +49,9 @@ Unattended: pass them as env vars instead, e.g. `GIT_HOST=gitlab.example.com JIR
 ## Using it
 - **Slack:** the fleet posts in your self-DM, and each post starts with :robot_face: *fleet*. Reply in a post's thread to answer it: `yes` accepts its recommendations, `Q2: …` answers one question, and `go` tells it to start. Commands: `fleet status | pause | resume | run | run PROJ-123 | skip PROJ-123`.
 - **Claude Code:** "how is the fleet" (`fleet-status`); "pause the fleet", "skip PROJ-123" or "stack these tickets" (`fleet-manage`).
-- **Terminal:** `~/.claude/fleet/bin/fleetctl status | pause | resume | stop | run <mode> | run final <KEY> | logs`.
+- **Review comments:** once an MR is open, the `watch` job handles new comments every 10 minutes. List your automated reviewers in `config.yaml` → `mr_feedback.bots`.
+- **Splitting:** say "split the task" or "break it down", and the fleet suggests a stacked split (ordered steps, one final MR).
+- **Terminal:** `~/.claude/fleet/bin/fleetctl status | pause | resume | stop | run <mode> | run final <KEY> | run watch | logs`.
 
 ## Update
 ```bash

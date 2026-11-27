@@ -4,6 +4,7 @@
 #   fleet-run.sh dry        -> scout only, changes nothing
 #   fleet-run.sh inbox      -> Slack/Jira inbox digest → Slack DM
 #   fleet-run.sh PROJ-1234   -> one specific ticket
+#   fleet-run.sh watch      -> MR/PR feedback loop on published tickets; starts Claude only when there is new feedback
 #   fleet-run.sh final PROJ-1234 -> fresh-context final pass (handoff → review → grill → publish); own lock per ticket,
 #                              so a work run can start it in the background and carry on
 # Runs locally because {{GIT_HOST}} is only reachable from the corporate network.
@@ -25,6 +26,7 @@ case "$mode" in
   listen) lockname=listen; model=haiku ;;
   inbox)  lockname=inbox;  model=sonnet ;;
   final)  lockname="final-$arg"; model=opus ;;
+  watch)  lockname=watch;  model=sonnet ;;
   *)      lockname=work;   model=opus ;;
 esac
 lock="$fleet/.lock-$lockname"
@@ -37,10 +39,13 @@ fi
 trap 'rm -rf "$lock" "$fleet/pids/$lockname"' EXIT
 
 # Corporate network check: {{GIT_HOST}} must resolve (VPN up) for work runs.
-if { [ "$lockname" = work ] || [ "$mode" = final ]; } && ! nc -z -G 5 {{GIT_HOST}} 22 >/dev/null 2>&1; then
+if { [ "$lockname" = work ] || [ "$mode" = final ] || [ "$mode" = watch ]; } && ! nc -z -G 5 {{GIT_HOST}} 22 >/dev/null 2>&1; then
   echo "$(date '+%F %T') {{GIT_HOST}} unreachable (VPN down?) — skipping $mode" >> "$fleet/runs/skipped.log"
   exit 0
 fi
+
+# watch: a token-free check first; no new MR feedback → no Claude session, no log.
+if [ "$mode" = watch ] && ! "$fleet/bin/fleet-mr-feedback.sh" --quiet; then exit 0; fi
 
 log="$fleet/runs/$(date +%F_%H%M%S)-${mode}${arg:+-$arg}.log"
 cd "$HOME/projects"

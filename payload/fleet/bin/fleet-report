@@ -7,7 +7,7 @@ import datetime as dt, json, os, re, subprocess, sys
 
 HOME = os.path.expanduser("~")
 FLEET = f"{HOME}/.claude/fleet"
-JOBS = ["work", "inbox", "listen", "awake"]
+JOBS = ["work", "inbox", "listen", "watch", "awake"]
 
 
 def sh(*cmd, timeout=10):
@@ -130,7 +130,8 @@ def main():
         "running": running(),
         "schedule": {"work_times": env.get("WORK_TIMES"), "work_days": env.get("WORK_DAYS"),
                      "next_work_run": nxt.strftime("%a %H:%M") if nxt else None,
-                     "inbox_every_min": env.get("INBOX_INTERVAL_MIN"), "listen_every_min": env.get("LISTEN_INTERVAL_MIN")},
+                     "inbox_every_min": env.get("INBOX_INTERVAL_MIN"), "listen_every_min": env.get("LISTEN_INTERVAL_MIN"),
+                     "watch_every_min": env.get("MR_WATCH_INTERVAL_MIN", "10")},
         "tickets": tickets,
         "inbox": {"since": inbox.get("since"), "held_digests": len(inbox.get("pending", []))},
         "recent_runs": history(),
@@ -146,7 +147,7 @@ def main():
     p(f"Fleet {status} · {rep['now']} · {{GIT_HOST}} {'reachable' if vpn else 'UNREACHABLE (VPN?)'}")
     p("Jobs: " + ", ".join(f"{j} {s}" for j, s in rep["jobs"].items()))
     p("Running now: " + (", ".join(f"{k} (pid {v})" for k, v in rep["running"].items()) or "nothing"))
-    p(f"Next work run: {rep['schedule']['next_work_run']} · inbox every {rep['schedule']['inbox_every_min']}m · Slack listener every {rep['schedule']['listen_every_min']}m")
+    p(f"Next work run: {rep['schedule']['next_work_run']} · inbox every {rep['schedule']['inbox_every_min']}m · Slack listener every {rep['schedule']['listen_every_min']}m · MR feedback every {rep['schedule']['watch_every_min']}m")
     groups = {}
     for k, v in tickets.items():
         groups.setdefault(v.get("status", "?"), []).append((k, v))

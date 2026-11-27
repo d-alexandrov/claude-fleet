@@ -31,6 +31,17 @@ publish:
   #  - no Claude/AI signature in commits or MR text
   #  - every diff goes through the security-review skill; open decisions go through grilling via Slack
 
+mr_feedback:
+  # After a Draft MR/PR is opened (for a stack: the one final MR), the `watch` job reads new review comments and acts on them.
+  enabled: true
+  # Automated reviewers whose comments may be acted on without a human (the platform's own bot flag also counts).
+  bots: [pr_agent]
+  # People whose comments may be acted on: anyone with write access to the repo (GitLab Developer+, GitHub write).
+  # Everyone else's comments are only summarized to you in Slack.
+  trusted: repo-writers
+  max_rounds: 3                 # fix rounds per MR before handing it to you
+  resolve_bot_threads: true     # resolve a bot's thread once its point is fixed; human threads are left for the human
+
 inbox:
   sources: [jira, slack]
   # Digests are queued during quiet hours and delivered with the first run after (local time).

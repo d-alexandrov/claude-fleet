@@ -6,6 +6,7 @@
 #   fleetctl pause | resume     keep jobs loaded but skip / allow scheduled runs
 #   fleetctl status             jobs, pause flag, running sessions, last runs, power, VPN
 #   fleetctl run [run|dry|inbox|PROJ-123]   start a run now in the background (ignores pause)
+#   fleetctl run watch          check published MRs/PRs for new review comments and act on them now
 #   fleetctl run final PROJ-123  fresh-context final pass on a finished ticket/stack (handoff → review → grill → publish)
 #   fleetctl logs [N]           tail the newest run log (N lines, default 60)
 #   fleetctl uninstall          stop + remove the launchd plists
@@ -14,7 +15,7 @@ set -euo pipefail
 FLEET="$HOME/.claude/fleet"
 LA="$HOME/Library/LaunchAgents"
 UID_="$(id -u)"
-JOBS=(work inbox listen awake)
+JOBS=(work inbox listen watch awake)
 label() { echo "com.claude-fleet.$1"; }
 plist() { echo "$LA/$(label "$1").plist"; }
 
@@ -70,6 +71,13 @@ write_plists() {
     echo "  <key>RunAtLoad</key><true/>"
     echo "</dict></plist>"
   } > "$(plist listen)"
+  # watch: MR/PR feedback loop (cheap when idle: a shell check, Claude only on new comments)
+  {
+    xml_header watch
+    echo "  <key>ProgramArguments</key><array><string>$FLEET/bin/fleet-watch</string></array>"
+    echo "  <key>StartInterval</key><integer>$((${MR_WATCH_INTERVAL_MIN:-10} * 60))</integer>"
+    echo "</dict></plist>"
+  } > "$(plist watch)"
   # awake: long-running caffeinate, restarted by launchd if it dies
   case "$KEEP_AWAKE" in
     always) flags="-i -s" ;;
@@ -122,7 +130,7 @@ case "$cmd" in
       [ -f "$(plist "$j")" ] && launchctl bootstrap "gui/$UID_" "$(plist "$j")"
     done
     rm -f "$FLEET/PAUSED"
-    echo "fleet started: work at [$WORK_TIMES] on days [$WORK_DAYS], inbox every ${INBOX_INTERVAL_MIN}m, keep-awake=$KEEP_AWAKE"
+    echo "fleet started: work at [$WORK_TIMES] on days [$WORK_DAYS], inbox every ${INBOX_INTERVAL_MIN}m, MR feedback every ${MR_WATCH_INTERVAL_MIN:-10}m, keep-awake=$KEEP_AWAKE"
     ;;
   stop)
     touch "$FLEET/PAUSED"
