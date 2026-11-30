@@ -9,7 +9,7 @@
 #                              so a work run can start it in the background and carry on
 # Runs locally because {{GIT_HOST}} is only reachable from the corporate network.
 set -uo pipefail
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 mode="${1:-run}"
 arg="${2:-}"
 if [ "$mode" = final ]; then
@@ -22,13 +22,18 @@ mkdir -p "$fleet/runs" "$fleet/pids"
 # The Slack listener keeps running while paused so "fleet resume" works from Slack.
 if [ -f "$fleet/PAUSED" ] && [ "${FLEET_FORCE:-0}" != "1" ] && [ "$mode" != listen ]; then exit 0; fi
 
+# Child jobs inherit the runtime that owns their ticket.
+requested_runtime="${FLEET_RUNTIME:-}"
+[ ! -r "$fleet/runtime.env" ] || source "$fleet/runtime.env"
+export FLEET_RUNTIME="${requested_runtime:-${FLEET_RUNTIME:-claude}}"
 case "$mode" in
-  listen) lockname=listen; model=haiku ;;
-  inbox)  lockname=inbox;  model=sonnet ;;
-  final)  lockname="final-$arg"; model=opus ;;
-  watch)  lockname=watch;  model=sonnet ;;
-  *)      lockname=work;   model=opus ;;
+  listen|inbox) lockname="$mode"; stage="$mode" ;;
+  dry) lockname=work; stage=dry ;;
+  final) lockname="final-$arg"; stage=orchestrate ;;
+  watch) lockname=watch; stage=orchestrate ;;
+  *) lockname=work; stage=orchestrate ;;
 esac
+model=$("$fleet/bin/fleet-model" "$FLEET_RUNTIME" "$stage" default) || exit 2
 lock="$fleet/.lock-$lockname"
 if ! mkdir "$lock" 2>/dev/null; then
   # stale lock from a crash/sleep? clear it if its pid is gone
@@ -47,10 +52,21 @@ fi
 # watch: a token-free check first; no new MR feedback → no Claude session, no log.
 if [ "$mode" = watch ] && ! "$fleet/bin/fleet-mr-feedback.sh" --quiet; then exit 0; fi
 
+if [[ "$mode" = listen || "$mode" = inbox ]]; then
+  if (set -a; [ ! -r "$fleet/identity.env" ] || source "$fleet/identity.env"; python3 "$fleet/bin/fleet-poll.py" "$mode" "$fleet"); then exit 0; fi
+fi
+
 log="$fleet/runs/$(date +%F_%H%M%S)-${mode}${arg:+-$arg}.log"
 cd "$HOME/projects"
 # caffeinate keeps the Mac from idle-sleeping for as long as the run lasts.
-caffeinate -i -s claude -p "/fleet $mode${arg:+ $arg}" --model "$model" --permission-mode auto --output-format text </dev/null >"$log" 2>&1 &
+case "$FLEET_RUNTIME" in
+  claude) cmd=(claude -p "/fleet $mode${arg:+ $arg}" --model "$model" --permission-mode auto --output-format text) ;;
+  codex)
+    cmd=("${FLEET_CODEX_BIN:-codex}" exec --skip-git-repo-check --model "$model" "Use the installed \$fleet skill in $mode mode ${arg:+for $arg}. Use the Codex runtime.")
+    ;;
+  *) exit 2 ;;
+esac
+caffeinate -i -s "${cmd[@]}" </dev/null >"$log" 2>&1 &
 echo $! > "$fleet/pids/$lockname"
 wait $!
 rc=$?

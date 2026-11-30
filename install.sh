@@ -30,7 +30,8 @@ prompt_for() {
 }
 
 missing_tools=()
-for t in jq git python3 claude; do command -v "$t" >/dev/null || missing_tools+=("$t"); done
+for t in jq git python3; do command -v "$t" >/dev/null || missing_tools+=("$t"); done
+command -v claude >/dev/null || command -v codex >/dev/null || missing_tools+=(claude-or-codex)
 [ ${#missing_tools[@]} -eq 0 ] || { echo "missing required tools: ${missing_tools[*]}" >&2; exit 1; }
 command -v glab >/dev/null || echo "note: glab not found (needed for GitLab MRs: brew install glab)"
 command -v gh   >/dev/null || echo "note: gh not found (needed for GitHub PRs: brew install gh)"
@@ -95,6 +96,14 @@ while IFS= read -r -d '' f; do
 done < <(find "$payload" -type f -print0)
 
 [ -f "$dest/fleet/state.json" ] || echo '{"tickets":{}}' > "$dest/fleet/state.json"
+
+for role in fleet-engineer fleet-reviewer; do
+  target="$dest/agents/$role-strong.md"
+  if [ ! -e "$target" ] || [ "$force" = "--force" ]; then
+    sed -e "s/^name: $role$/name: $role-strong/" -e 's/^model: sonnet$/model: opus/' -e 's/^description: /description: Use only after ticket-scoped model approval. /' "$dest/agents/$role.md" >"$target"
+  fi
+done
+if command -v codex >/dev/null; then python3 "$here/tools/install-codex.py" "$force"; fi
 
 echo "installed: ${#installed[@]} files"; [ ${#installed[@]} -gt 0 ] && printf '  %s\n' "${installed[@]}"
 if [ ${#kept[@]} -gt 0 ]; then

@@ -14,9 +14,10 @@ OUT = Path(__file__).resolve().parent.parent / "payload"
 
 FILES = (
     [f"fleet/bin/{n}" for n in (
-        "fleetctl", "fleet-run.sh", "fleet-work", "fleet-inbox", "fleet-listen", "fleet-state.sh",
+        "fleetctl", "fleet-model", "fleet-poll.py", "fleet-run.sh", "fleet-work", "fleet-inbox", "fleet-listen", "fleet-state.sh",
         "fleet-inbox-state.sh", "fleet-notify.sh", "fleet-worktree.sh", "fleet-publish.sh", "fleet-report",
         "fleet-watch", "fleet-mr-feedback.sh", "fleet-push-update.sh")]
+    + [f"skills/fleet/modes/{mode}.md" for mode in ("work", "final", "watch", "listen", "inbox", "notify")]
     + ["fleet/README.md", "fleet/MAC-SETUP.md", "fleet/schedule.env",
        "skills/fleet/SKILL.md", "skills/fleet-status/SKILL.md", "skills/fleet-manage/SKILL.md",
        "agents/fleet-scout.md", "agents/fleet-engineer.md", "agents/fleet-reviewer.md", "agents/fleet-inbox.md"]

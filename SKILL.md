@@ -10,14 +10,14 @@ This skill carries the whole fleet: scripts, the `fleet` / `fleet-status` / `fle
 
 ## What the fleet does
 ```
-launchd (weekdays at WORK_TIMES) → claude -p "/fleet run"
+launchd (weekdays at WORK_TIMES) → configured Claude or Codex runner
   scout      Jira JQL → repo (repos.yaml + optional code-search MCP) → ready | grill | split | needs-human | not-code
   grill      open decisions → your Slack self-DM as a grilling round; you reply in the thread ("yes" / per question / "go")
   engineer   one worktree per ticket, branch = ticket key, from fresh master (or stacked on the previous step)
-             golang-pro → implement + tests → simplify → code-review high → security-review → repo gates → local commit
+             golang-pro → implement + tests → self-check → repo gates → local commit
   reviewer   independent review + tests → approve / changes-requested (fix rounds)
   handoff    to itself: repo learnings → fleet/memory/<repo>.md, short note → fleet/handoffs/<KEY>.md
-  final      NEW session, clean context (`fleetctl run final <KEY>`): fresh review + code-review high → grilling → fix → Draft MR/PR
+  final      higher-risk changes and stacks only: NEW session, clean context (`fleetctl run final <KEY>`): fresh independent review → grilling → fix → Draft MR/PR
   watch      every MR_WATCH_INTERVAL_MIN: new review comments (people with write access + automated reviewers) → fix → re-review → push (fast-forward) → reply; decisions → Slack
 Side jobs: inbox digest (Jira comments + Slack mentions → your DM), Slack listener (control the fleet from your self-DM).
 ```
@@ -39,3 +39,11 @@ Install never overwrites `config.yaml`, `repos.yaml`, `schedule.env`, the ledger
 
 ## `explain`
 Answer from `payload/fleet/README.md` and `payload/skills/fleet/SKILL.md`. Status questions → `fleet-status` skill; control (pause, run, skip, answer questions) → `fleet-manage` skill.
+
+## Codex and Claude routing
+
+Both runtimes share the ledger, worktrees and schedules under `~/.claude/fleet`. The installer also generates Codex roles and skills when the Codex CLI is available. Select the background runtime with `FLEET_RUNTIME=codex` or `FLEET_RUNTIME=claude` in `~/.claude/fleet/runtime.env`. The default is Claude. Set `FLEET_CODEX_BIN` to an absolute executable path when launchd cannot find Codex. Interactive runs use their current runtime.
+
+Inbox and triage use Luna or Haiku. Routine coding and independent review use Sol or Sonnet. Astra or Opus requires the ticket owner's Slack approval for the named model and stages. A routine standalone change can publish after one independent review on the current commit and base. Stacks and higher-risk changes receive a fresh review. See the installed fleet skill for dispatch and approval details.
+
+Listener preflight can use an existing `SLACK_USER_TOKEN`. Inbox preflight also needs `JIRA_EMAIL` and `JIRA_API_TOKEN` for the configured Jira user. Supply these through the runner environment. A missing credential, incomplete response or inconclusive check falls back to the normal connector job. Checks leave watermarks untouched.

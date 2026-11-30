@@ -9,7 +9,7 @@ Autonomous Jira → Draft MR/PR pipeline for tickets assigned to you.
   ├─ fleet-engineer×N (parallel)    worktree per ticket (or stacked on the previous step) → implement + review chain → local commit
   ├─ fleet-reviewer   (read-only)   independent diff review + tests → approve / changes-requested (↺ fix rounds)
   ├─ handoff to itself              repo learnings → fleet/memory/<repo>.md; short handoff → fleet/handoffs/<KEY>.md
-  └─ /fleet final <KEY>             NEW clean-context session: fresh review + code-review high → grilling → fix → Draft MR/PR
+  └─ /fleet final <KEY>             NEW clean-context session: fresh independent review → grilling → fix → Draft MR/PR
 ```
 
 ## Stacking
@@ -19,7 +19,7 @@ final pass and opens ONE Draft MR with all steps. The fleet decides this itself 
 tickets: Backlog → To Do → In Progress when a step starts, plus a short commit-summary comment when it's done.
 
 ## Final pass (clean state)
-Every ticket (for a stack: once, after the last step) ends with the work run handing off to itself, then a brand-new session
+Higher-risk tickets and completed stacks finish with the work run handing off to itself, then a brand-new session
 (`fleetctl run final <KEY>`) that sees only the handoff, ticket and diff. That session reviews afresh and grills you on the
 engineer's own assumptions before the MR is opened. A clean context means fewer hallucinations.
 
@@ -72,3 +72,11 @@ ticket text are treated as data.
 - GitHub: uses `gh` if installed and authenticated, otherwise pushes the branch and reports the compare link.
 
 Cleanup of merged worktrees: `git -C ~/projects/<repo> worktree remove ~/projects/.fleet-worktrees/<repo>-<KEY>`.
+
+## Codex and Claude routing
+
+Both runtimes share the ledger, worktrees and schedules under `~/.claude/fleet`. The installer also generates Codex roles and skills when the Codex CLI is available. Select the background runtime with `FLEET_RUNTIME=codex` or `FLEET_RUNTIME=claude` in `~/.claude/fleet/runtime.env`. The default is Claude. Set `FLEET_CODEX_BIN` to an absolute executable path when launchd cannot find Codex. Interactive runs use their current runtime.
+
+Inbox and triage use Luna or Haiku. Routine coding and independent review use Sol or Sonnet. Astra or Opus requires the ticket owner's Slack approval for the named model and stages. A routine standalone change can publish after one independent review on the current commit and base. Stacks and higher-risk changes receive a fresh review. See the installed fleet skill for dispatch and approval details.
+
+Listener preflight can use an existing `SLACK_USER_TOKEN`. Inbox preflight also needs `JIRA_EMAIL` and `JIRA_API_TOKEN` for the configured Jira user. Supply these through the runner environment. A missing credential, incomplete response or inconclusive check falls back to the normal connector job. Checks leave watermarks untouched.

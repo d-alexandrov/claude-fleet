@@ -1,16 +1,16 @@
 # claude-fleet
 
-An autonomous background "engineering fleet" for [Claude Code](https://claude.com/claude-code). It picks up the Jira tickets assigned to you, asks you about open decisions in Slack, implements each ticket in its own git worktree, reviews it, then reviews it again in a **fresh, clean-context session** and opens a **Draft** MR/PR. It stops there: it never merges, approves or marks anything ready.
+An autonomous background "engineering fleet" for Codex and [Claude Code](https://claude.com/claude-code). It picks up the Jira tickets assigned to you, asks you about open decisions in Slack, implements each ticket in its own git worktree, reviews it, uses a fresh final review for higher-risk changes and stacks, and opens a **Draft** MR/PR. It stops there: it never merges, approves or marks anything ready.
 
 ```
-launchd (weekdays at WORK_TIMES) → claude -p "/fleet run"
+launchd (weekdays at WORK_TIMES) → configured Claude or Codex runner
   scout      Jira JQL → repo (repos.yaml + optional code-search MCP) → ready | grill | split | needs-human | not-code
   grill      open decisions → a question round in your Slack self-DM; reply in the thread ("yes" / "Q2: …" / "go")
   engineer   one worktree per ticket (branch = ticket key) from fresh master, or stacked on the previous step
-             implement + tests → simplify → code-review high → security-review → the repo's own gates → local commit
+             implement + tests → self-check → the repo's own gates → local commit
   reviewer   independent review + tests → approve / changes-requested (fix rounds)
   handoff    to itself: repo learnings → fleet/memory/<repo>.md, short note → fleet/handoffs/<KEY>.md
-  final      NEW session, clean context: fresh review → grill you on its own assumptions → fix → Draft MR/PR
+  final      higher-risk changes and stacks only: NEW session, clean context: fresh review → grill you on its own assumptions → fix → Draft MR/PR
 watch      every 10 min: new MR/PR comments from reviewers and automated reviewers → fix → re-review → push → reply in thread
 side jobs    inbox digest (Jira comments + Slack mentions → your DM) · Slack listener (control the fleet from your DM)
 ```
@@ -21,7 +21,7 @@ side jobs    inbox digest (Jira comments + Slack mentions → your DM) · Slack 
 
 **Split → stack:** say "split the task", "break it down" or "do it in steps" (in Slack or Claude Code), and the fleet proposes a stacked split for you to confirm.
 
-**Clean-state finish:** every ticket ends with the work run writing a handoff to itself. A new session that sees only that note, the ticket and the diff then reviews it and grills you. Less context carried over means fewer hallucinations.
+**Fresh final review.** Higher-risk changes and stacks receive a second independent review in a clean session before publication.
 
 **Guardrails:**
 - Draft MRs/PRs only, pushed once, never force-pushed.
@@ -54,3 +54,11 @@ macOS (launchd + caffeinate) · Claude Code CLI · `jq`, `git`, `python3` · `gl
 
 ## License
 [MIT](LICENSE)
+
+## Codex and Claude routing
+
+Both runtimes share the ledger, worktrees and schedules under `~/.claude/fleet`. The installer also generates Codex roles and skills when the Codex CLI is available. Select the background runtime with `FLEET_RUNTIME=codex` or `FLEET_RUNTIME=claude` in `~/.claude/fleet/runtime.env`. The default is Claude. Set `FLEET_CODEX_BIN` to an absolute executable path when launchd cannot find Codex. Interactive runs use their current runtime.
+
+Inbox and triage use Luna or Haiku. Routine coding and independent review use Sol or Sonnet. Astra or Opus requires the ticket owner's Slack approval for the named model and stages. A routine standalone change can publish after one independent review on the current commit and base. Stacks and higher-risk changes receive a fresh review. See the installed fleet skill for dispatch and approval details.
+
+Listener preflight can use an existing `SLACK_USER_TOKEN`. Inbox preflight also needs `JIRA_EMAIL` and `JIRA_API_TOKEN` for the configured Jira user. Supply these through the runner environment. A missing credential, incomplete response or inconclusive check falls back to the normal connector job. Checks leave watermarks untouched.

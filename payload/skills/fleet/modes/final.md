@@ -1,0 +1,9 @@
+## Final pass (`/fleet final <KEY>`, fresh context)
+You, restarted with a cleared context: a new headless session that knows nothing of the work run except your own handoff. Work only from the handoff, the ledger, the Jira ticket(s) and the worktree; that independence is the point.
+1. Read `fleet-state.sh get <KEY>` (status must be `final-review`, or `revisit` with `stage final`) and the handoff. For a stack, the scope is every ticket of the stack: the diff is `origin/<base>...HEAD` of the final ticket's worktree.
+2. **Fresh review:** spawn a new `fleet-reviewer` (key(s), worktree, base; not the handoff's narrative). Apply the model approval rule to this dispatch.
+3. **Grill:** run the `grilling` skill against the handoff + diff + review findings. Its design tree covers the engineer's own assumptions, behaviour changes, and anything the reviews raised that is a decision rather than a bug.
+   - Frontier not empty → post one grilling round to Slack (Pipeline step 2 format, title `<KEY> — final check before MR`), ledger `status grilling stage final round <N> slack_ts <ts>`, and stop. The user's answers come back through the listener, which re-runs `fleetctl run final <KEY>`.
+   - Frontier empty → say "grill: nothing open" in the report and continue.
+4. **Fix:** `[must-fix]` findings, or answers that change the code → spawn a fresh `fleet-engineer` with the handoff + findings/answers (it reuses the worktree), then re-review once. Still failing after `limits.max_review_rounds` → `needs-human`.
+5. **Guard** (Pipeline step 6), then **Publish** (step 7b). Set ledger `feedback_seen <now, ISO UTC>` and `feedback_rounds 0` so the MR feedback loop starts watching from here. For a stack, also do the stack's Jira comments and mark all of its tickets `published`. Update the handoff with the MR link. Notify (`Fleet — MR opened: <KEY>`).
